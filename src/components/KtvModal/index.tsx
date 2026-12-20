@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { View, ScrollView } from 'react-native'
+import { Platform, View, ScrollView } from 'react-native'
+import Clipboard from '@react-native-clipboard/clipboard'
 import Dialog, { type DialogType } from '@/components/common/Dialog'
 import Text from '@/components/common/Text'
 import Button from '@/components/common/Button'
@@ -30,6 +31,7 @@ export default ({ host }: Props) => {
   const [ktv, setKtv] = useState<KtvUiState>(() => getKtvState())
   const [queueLen, setQueueLen] = useState(() => playerState.tempPlayList.length)
   const [starting, setStarting] = useState(false)
+  const [checkStatus, setCheckStatus] = useState<string>('')
 
   useEffect(() => {
     return subscribeKtvState(setKtv)
@@ -45,17 +47,49 @@ export default ({ host }: Props) => {
     }
   }, [])
 
-  const startIfStopped = useCallback(() => {
-    if (getKtvState().serverRunning) return
+  const runSelfCheck = useCallback((port: number, ip: string) => {
+    if (ip === '127.0.0.1') {
+      setCheckStatus('未检测到 Wi-Fi 局域网 IP，请先连接路由器 Wi-Fi')
+      return
+    }
+    setCheckStatus('正在自检点歌服务...')
+    const controller = new AbortController()
+    const timer = setTimeout(() => { controller.abort() }, 3500)
+    fetch(`http://127.0.0.1:${port}/api/status`, { signal: controller.signal })
+      .then(r => r.json())
+      .then((d: any) => {
+        if (d && d.ok) {
+          setCheckStatus(
+            Platform.OS === 'ios'
+              ? '本机服务正常 · 如连不上请在系统设置开启「本地网络」权限'
+              : '本机服务正常 · 请用另一台手机浏览器扫码打开'
+          )
+        } else {
+          setCheckStatus('服务响应异常，请点击「刷新地址」重试')
+        }
+      })
+      .catch(() => {
+        setCheckStatus('本机自检超时，请尝试停止后重新启动服务')
+      })
+      .finally(() => {
+        clearTimeout(timer)
+      })
+  }, [])
+
+  const refreshAndStart = useCallback(() => {
     setStarting(true)
     void ensureKtvServerStarted(23335)
+      .then(info => {
+        runSelfCheck(info.port, info.ip)
+      })
       .catch((err: any) => {
+        setCheckStatus(err?.message || '启动扫码点歌服务失败')
         toast(err?.message || '启动扫码点歌服务失败')
       })
       .finally(() => {
         setStarting(false)
       })
-  }, [])
+  }, [runSelfCheck])
 
   useEffect(() => {
     return subscribeKtvModal(host, () => {
@@ -64,33 +98,30 @@ export default ({ host }: Props) => {
         setVisible(true)
         requestAnimationFrame(() => {
           dialogRef.current?.setVisible(true)
-          startIfStopped()
+          refreshAndStart()
         })
       } else {
         dialogRef.current?.setVisible(true)
-        startIfStopped()
+        refreshAndStart()
       }
     })
-  }, [host, visible, startIfStopped])
+  }, [host, visible, refreshAndStart])
 
   const handleToggleServer = () => {
     if (ktv.serverRunning) {
       void shutdownKtvServer().then(() => {
+        setCheckStatus('点歌服务已停止')
         toast('已停止扫码点歌服务')
       })
     } else {
-      setStarting(true)
-      void ensureKtvServerStarted(23335)
-        .then(info => {
-          toast(`点歌台已开启：${info.url}`)
-        })
-        .catch((err: any) => {
-          toast(err?.message || '启动失败')
-        })
-        .finally(() => {
-          setStarting(false)
-        })
+      refreshAndStart()
     }
+  }
+
+  const handleCopyUrl = () => {
+    if (!ktv.serverRunning) return
+    Clipboard.setString(ktv.serverUrl)
+    toast(`已复制：${ktv.serverUrl}`)
   }
 
   const handleToggleVocal = () => {
@@ -112,7 +143,7 @@ export default ({ host }: Props) => {
       <ScrollView contentContainerStyle={styles.body}>
         <View style={styles.qrWrap}>
           {ktv.serverRunning ? (
-            <QrCodeView value={ktv.serverUrl} size={198} />
+            <QrCodeView value={ktv.serverUrl} size={174} />
           ) : (
             <View style={{ ...styles.placeholder, borderColor: theme['c-border-background'] }}>
               <Text size={13} color={theme['c-font-label']}>
@@ -122,12 +153,38 @@ export default ({ host }: Props) => {
           )}
         </View>
 
-        <Text size={13} color={theme['c-primary-font']} style={styles.url}>
+        <Text size={14} color={theme['c-primary-font']} style={styles.url}>
           {ktv.serverRunning ? ktv.serverUrl : '请点击下方按钮开启服务'}
         </Text>
+        {checkStatus ? (
+          <Text size={11} color={theme['c-font-label']} style={styles.status}>
+            {checkStatus}
+          </Text>
+        ) : null}
         <Text size={11} color={theme['c-font-label']} style={styles.tip}>
-          用另一部手机连接同一 Wi-Fi，微信或浏览器扫码即可搜歌、点歌、插播、切歌和切换伴唱（当前已点 {queueLen} 首）
+          请用另一部手机连接同一 Wi-Fi，用{' '}
+          <Text size={11} color={theme['c-primary-font']}>系统相机 / Safari / 浏览器</Text>{' '}
+          扫码或输入上方网址（不要用微信扫一扫；当前已点 {queueLen} 首）
         </Text>
+
+        <View style={styles.row}>
+          <Button
+            style={{ ...styles.actionBtn, backgroundColor: theme['c-button-background'] }}
+            onPress={handleCopyUrl}
+            disabled={!ktv.serverRunning}
+          >
+            <Text size={13} color={theme['c-button-font']}>复制网址</Text>
+          </Button>
+          <Button
+            style={{ ...styles.actionBtn, backgroundColor: theme['c-button-background'] }}
+            onPress={refreshAndStart}
+            disabled={starting}
+          >
+            <Text size={13} color={theme['c-button-font']}>
+              {starting ? '刷新中...' : '刷新地址'}
+            </Text>
+          </Button>
+        </View>
 
         <View style={styles.row}>
           <Button
@@ -177,7 +234,7 @@ export default ({ host }: Props) => {
 const styles = createStyle({
   body: {
     paddingHorizontal: 16,
-    paddingTop: 14,
+    paddingTop: 12,
     paddingBottom: 16,
     alignItems: 'center',
     minWidth: 270,
@@ -197,13 +254,18 @@ const styles = createStyle({
     paddingHorizontal: 14,
   },
   url: {
-    marginBottom: 6,
+    marginBottom: 4,
     textAlign: 'center',
+  },
+  status: {
+    textAlign: 'center',
+    marginBottom: 6,
+    paddingHorizontal: 4,
   },
   tip: {
     textAlign: 'center',
     lineHeight: 17,
-    marginBottom: 12,
+    marginBottom: 10,
     paddingHorizontal: 4,
   },
   row: {

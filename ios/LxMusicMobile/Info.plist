@@ -75,6 +75,11 @@
 	<string></string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于开启局域网 KTV 扫码点歌台，让同一 Wi-Fi 下的手机扫码搜歌、点歌和切歌</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_lxktv._tcp</string>
+		<string>_http._tcp</string>
+	</array>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>

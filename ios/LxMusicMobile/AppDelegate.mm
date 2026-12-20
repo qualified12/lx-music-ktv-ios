@@ -4615,7 +4615,8 @@ static NSString *LXKtvBestLanIP(void) {
       const char *cname = ifa->ifa_name ?: "";
       NSString *ifName = [NSString stringWithUTF8String:cname];
       if ([ifName hasPrefix:@"pdp_ip"] || [ifName hasPrefix:@"utun"] ||
-          [ifName hasPrefix:@"awdl"] || [ifName hasPrefix:@"llw"]) {
+          [ifName hasPrefix:@"awdl"] || [ifName hasPrefix:@"llw"] ||
+          [ifName hasPrefix:@"ipsec"]) {
         continue;
       }
 
@@ -4722,6 +4723,8 @@ static void LXKtvSendHttpResponse(int fd, NSInteger statusCode, const char *cont
   std::atomic<int64_t> _requestSeq;
   dispatch_queue_t _serverQueue;
   NSMutableDictionary<NSString *, LXKtvPendingRequest *> *_pendingRequests;
+  NSNetService *_bonjourService;
+  NSNetServiceBrowser *_bonjourBrowser;
 }
 
 RCT_EXPORT_MODULE(KtvModule);
@@ -4757,6 +4760,84 @@ RCT_EXPORT_MODULE(KtvModule);
   _hasListeners.store(false, std::memory_order_release);
 }
 
+- (void)stopBonjourServices {
+  NSNetService *svc = _bonjourService;
+  NSNetServiceBrowser *browser = _bonjourBrowser;
+  _bonjourService = nil;
+  _bonjourBrowser = nil;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (svc != nil) [svc stop];
+    if (browser != nil) [browser stop];
+  });
+}
+
+- (void)triggerLocalNetworkPermissionWithIp:(NSString *)lanIp port:(int)port {
+  // Trigger 1 & 2: Bonjour NSNetService publish + brief browse (Apple TN3179)
+  // Passive BSD bind()/listen() alone does NOT prompt iOS Local Network permission.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self->_bonjourService != nil) {
+      [self->_bonjourService stop];
+      self->_bonjourService = nil;
+    }
+    if (self->_bonjourBrowser != nil) {
+      [self->_bonjourBrowser stop];
+      self->_bonjourBrowser = nil;
+    }
+
+    NSNetService *svc = [[NSNetService alloc] initWithDomain:@"local."
+                                                        type:@"_lxktv._tcp."
+                                                        name:@"LXMusicKTV"
+                                                        port:port];
+    self->_bonjourService = svc;
+    [svc publish];
+
+    NSNetServiceBrowser *browser = [[NSNetServiceBrowser alloc] init];
+    self->_bonjourBrowser = browser;
+    [browser searchForServicesOfType:@"_lxktv._tcp." inDomain:@"local."];
+
+    __weak KtvModule *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      KtvModule *strongSelf = weakSelf;
+      if (strongSelf != nil && strongSelf->_bonjourBrowser == browser) {
+        [browser stop];
+        strongSelf->_bonjourBrowser = nil;
+      }
+    });
+  });
+
+  // Trigger 3: Non-blocking UDP probe to mDNS multicast (224.0.0.251:5353) and LAN gateway (a.b.c.1:9)
+  NSString *ipCopy = [lanIp copy];
+  dispatch_async(_serverQueue, ^{
+    int udpFd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (udpFd < 0) return;
+    int one = 1;
+    setsockopt(udpFd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+    const char probeByte = 0;
+
+    struct sockaddr_in mdnsAddr;
+    memset(&mdnsAddr, 0, sizeof(mdnsAddr));
+    mdnsAddr.sin_family = AF_INET;
+    mdnsAddr.sin_port = htons(5353);
+    inet_pton(AF_INET, "224.0.0.251", &mdnsAddr.sin_addr);
+    sendto(udpFd, &probeByte, 1, 0, (struct sockaddr *)&mdnsAddr, sizeof(mdnsAddr));
+
+    if (ipCopy.length > 0 && ![ipCopy isEqualToString:@"127.0.0.1"]) {
+      NSArray<NSString *> *parts = [ipCopy componentsSeparatedByString:@"."];
+      if (parts.count == 4) {
+        NSString *gateway = [NSString stringWithFormat:@"%@.%@.%@.1", parts[0], parts[1], parts[2]];
+        struct sockaddr_in gwAddr;
+        memset(&gwAddr, 0, sizeof(gwAddr));
+        gwAddr.sin_family = AF_INET;
+        gwAddr.sin_port = htons(9);
+        if (inet_pton(AF_INET, gateway.UTF8String, &gwAddr.sin_addr) == 1) {
+          sendto(udpFd, &probeByte, 1, 0, (struct sockaddr *)&gwAddr, sizeof(gwAddr));
+        }
+      }
+    }
+    close(udpFd);
+  });
+}
+
 - (NSDictionary *)buildServerInfo {
   BOOL running = _running.load(std::memory_order_acquire) && _listenFd >= 0;
   NSString *ip = running ? (_currentIp ?: LXKtvBestLanIP()) : LXKtvBestLanIP();
@@ -4786,6 +4867,7 @@ RCT_EXPORT_MODULE(KtvModule);
 
   while (raw.length < maxRequestBytes) {
     ssize_t n = recv(clientFd, buf, sizeof(buf), 0);
+    if (n < 0 && errno == EINTR) continue;
     if (n <= 0) break;
     [raw appendBytes:buf length:(NSUInteger)n];
     headerEnd = [raw rangeOfData:sep options:0 range:NSMakeRange(0, raw.length)];
@@ -4845,6 +4927,7 @@ RCT_EXPORT_MODULE(KtvModule);
   NSUInteger bodyStart = headerEnd.location + headerEnd.length;
   while (raw.length - bodyStart < contentLength && raw.length < maxRequestBytes) {
     ssize_t n = recv(clientFd, buf, sizeof(buf), 0);
+    if (n < 0 && errno == EINTR) continue;
     if (n <= 0) break;
     [raw appendBytes:buf length:(NSUInteger)n];
   }
@@ -4877,7 +4960,7 @@ RCT_EXPORT_MODULE(KtvModule);
   }
 
   if ([path hasPrefix:@"/api/"]) {
-    if (!_hasListeners.load(std::memory_order_acquire)) {
+    if (!_hasListeners.load(std::memory_order_acquire) || self.bridge == nil) {
       const char *msg = "{\"ok\":false,\"error\":\"App bridge not ready\"}";
       LXKtvSendHttpResponse(clientFd, 503, "application/json; charset=utf-8", msg, strlen(msg), YES);
       close(clientFd);
@@ -4950,6 +5033,7 @@ RCT_REMAP_METHOD(startServer,
   @synchronized (self) {
     if (_running.load(std::memory_order_acquire) && _listenFd >= 0) {
       _currentIp = LXKtvBestLanIP();
+      [self triggerLocalNetworkPermissionWithIp:_currentIp port:_currentPort];
       resolve([self buildServerInfo]);
       return;
     }
@@ -4990,6 +5074,7 @@ RCT_REMAP_METHOD(startServer,
     _currentPort = boundPort;
     _currentIp = LXKtvBestLanIP();
     _running.store(true, std::memory_order_release);
+    [self triggerLocalNetworkPermissionWithIp:_currentIp port:_currentPort];
 
     __weak KtvModule *weakSelf = self;
     dispatch_async(_serverQueue, ^{
@@ -5026,6 +5111,7 @@ RCT_REMAP_METHOD(stopServer,
                  rejecter:(RCTPromiseRejectBlock)reject) {
   @synchronized (self) {
     _running.store(false, std::memory_order_release);
+    [self stopBonjourServices];
     if (_listenFd >= 0) {
       shutdown(_listenFd, SHUT_RDWR);
       close(_listenFd);
@@ -5072,6 +5158,7 @@ RCT_REMAP_METHOD(isVocalRemovalEnabled,
 
 - (void)invalidate {
   _running.store(false, std::memory_order_release);
+  [self stopBonjourServices];
   if (_listenFd >= 0) {
     shutdown(_listenFd, SHUT_RDWR);
     close(_listenFd);
