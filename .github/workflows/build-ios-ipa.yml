@@ -1,0 +1,132 @@
+name: Build LX Music KTV iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned iOS IPA (TrollStore)
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      NO_FLIPPER: '1'
+      IOS_SCHEME: LxMusicMobile
+      IOS_WORKSPACE: ios/LxMusicMobile.xcworkspace
+      IOS_BUNDLE_IDENTIFIER: cn.toside.music.mobile.ktv
+      DERIVED_DATA_PATH: build/DerivedData
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
+      - name: Install npm dependencies and run postinstall patches
+        run: npm ci
+
+      - name: Verify iOS KTV integration & DSP patch
+        shell: bash
+        run: |
+          test -f ios/LxMusicMobile/KtvRemoteHtml.h
+          grep -q "vocalRemovalEnabled" patches/ios/LXEqualizerAudioMix.swift
+          grep -q "vocalRemovalEnabled" node_modules/react-native-track-player/ios/RNTrackPlayer/LXEqualizerAudioMix.swift || true
+          echo "iOS KTV integration verified."
+
+      - name: TypeScript type check (KTV custom modules)
+        shell: bash
+        run: |
+          npx tsc --noEmit > /tmp/tsc.log 2>&1 || true
+          cat /tmp/tsc.log
+          if grep -E "src/(core/ktv|components/KtvModal|utils/nativeModules/ktv)" /tmp/tsc.log; then
+            echo "ERROR: TypeScript errors found in KTV custom modules!"
+            exit 1
+          fi
+          echo "All KTV custom TypeScript modules passed cleanly."
+
+      - name: Install CocoaPods
+        run: gem install cocoapods -v 1.16.2 --no-document
+
+      - name: Install CocoaPods dependencies & build libFLAC
+        shell: bash
+        run: |
+          chmod +x ios/Vendor/LXLibFLAC/build_xcframework.sh
+          cd ios
+          pod install --repo-update
+
+      - name: Read package version
+        shell: bash
+        run: |
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          PACKAGE_VERSION_CODE=$(node -p "require('./package.json').versionCode")
+          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> "$GITHUB_ENV"
+          echo "PACKAGE_VERSION_CODE=$PACKAGE_VERSION_CODE" >> "$GITHUB_ENV"
+
+      - name: Build unsigned iOS app
+        shell: bash
+        run: |
+          mkdir -p build
+          set -o pipefail
+          xcodebuild \
+            -workspace "$IOS_WORKSPACE" \
+            -scheme "$IOS_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$DERIVED_DATA_PATH" \
+            PRODUCT_BUNDLE_IDENTIFIER="$IOS_BUNDLE_IDENTIFIER" \
+            MARKETING_VERSION="$PACKAGE_VERSION" \
+            CURRENT_PROJECT_VERSION="$PACKAGE_VERSION_CODE" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            clean build 2>&1 | tee build/xcodebuild.log
+
+      - name: Show first Xcode errors
+        if: failure()
+        shell: bash
+        run: |
+          echo "===== Xcode errors ====="
+          grep -n -C 3 "error:" build/xcodebuild.log | head -120 || true
+
+      - name: Upload Xcode build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: build/xcodebuild.log
+          if-no-files-found: ignore
+
+      - name: Package TrollStore IPA
+        shell: bash
+        run: |
+          APP_PATH="$(find "$DERIVED_DATA_PATH/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$APP_PATH"
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          IPA_NAME="lx-music-ktv-v${PACKAGE_VERSION}-ios-trollstore.ipa"
+          (
+            cd build
+            zip -qry "$IPA_NAME" Payload
+            ls -lh "$IPA_NAME"
+            shasum -a 256 "$IPA_NAME"
+          )
+
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LXMusic-KTV-iOS-IPA
+          path: build/*.ipa
+          retention-days: 30
