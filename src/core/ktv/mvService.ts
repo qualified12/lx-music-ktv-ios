@@ -1,4 +1,3 @@
-// @ts-expect-error js module without declarations
 import { zzcSign } from '@/utils/musicSdk/tx/utils/crypto'
 import type { KtvModalHost } from '@/core/ktv'
 import { normText } from '@/core/ktv/enhanceUtils'
