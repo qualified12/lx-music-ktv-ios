@@ -6,6 +6,8 @@ import { updateSetting } from '@/core/common'
 import { toast } from '@/utils/tools'
 
 const SEEDED_STORAGE_KEY = '@ktv_builtin_sources_seeded_v1'
+const LAST_AUTO_UPDATE_KEY = '@ktv_last_auto_source_update_v1'
+const AUTO_UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000
 
 const SOURCE_MIRRORS = [
   'https://gh-proxy.org/https://raw.githubusercontent.com/pdone/lx-music-source/',
@@ -151,7 +153,8 @@ const extractHealthySlugs = (rawJson: string): string[] => {
   return [...KNOWN_SLUGS]
 }
 
-export const updateOnlineSources = async(): Promise<{ updated: number, total: number, failed: number }> => {
+export const updateOnlineSources = async(options?: { silent?: boolean }): Promise<{ updated: number, total: number, failed: number }> => {
+  const silent = Boolean(options?.silent)
   let slugs = [...KNOWN_SLUGS]
   try {
     const healthRaw = await fetchFromMirrors('main/health-state.json', 8000)
@@ -197,10 +200,22 @@ export const updateOnlineSources = async(): Promise<{ updated: number, total: nu
   }
 
   if (updated > 0) {
-    toast(`已更新 ${updated} 个可用音源（失败 ${failed} 个）`, 'long')
-  } else {
+    toast(silent ? `已自动更新 ${updated} 个可用音源` : `已更新 ${updated} 个可用音源（失败 ${failed} 个）`, 'long')
+  } else if (!silent) {
     toast('在线更新未获取到可用音源，请检查网络后重试', 'long')
   }
 
   return { updated, total: slugs.length, failed }
+}
+
+export const autoUpdateSourcesIfStale = async(): Promise<void> => {
+  try {
+    const lastTs = await getData<number>(LAST_AUTO_UPDATE_KEY)
+    const now = Date.now()
+    if (typeof lastTs === 'number' && now - lastTs < AUTO_UPDATE_INTERVAL_MS) return
+    await saveData(LAST_AUTO_UPDATE_KEY, now)
+    await updateOnlineSources({ silent: true })
+  } catch (err) {
+    console.log('[KTV] autoUpdateSourcesIfStale error:', err)
+  }
 }

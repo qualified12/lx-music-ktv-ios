@@ -14,6 +14,7 @@ import { HEADER_HEIGHT as _HEADER_HEIGHT } from '@/config/constant'
 import { type InitState as CommonState } from '@/store/common/state'
 import SearchTypeSelector from '@/screens/Home/Views/Search/SearchTypeSelector'
 import { openKtvModal } from '@/core/ktv'
+import SourceSwitcherBtn from '@/components/SourceSwitcherBtn'
 
 const KtvQuickBtn = () => {
   const theme = useTheme()
@@ -56,6 +57,7 @@ const LeftHeader = () => {
         <Text style={styles.leftTitle} size={18}>{t(id)}</Text>
       </View>
       {headerComponents[id] ?? null}
+      <SourceSwitcherBtn />
       <KtvQuickBtn />
 
       {/* <TouchableOpacity style={styles.btn} onPress={openSetting}>
@@ -87,6 +89,7 @@ const RightHeader = () => {
         <Text style={styles.rightTitle} size={18}>{t(id)}</Text>
       </View>
       {headerComponents[id] ?? null}
+      <SourceSwitcherBtn />
       <KtvQuickBtn />
       {/* <TouchableOpacity style={styles.btn} onPress={openSetting}>
         <Icon style={{ ...styles.btnText, color: theme['c-font'] }} name="setting" size={styles.btnText.fontSize} />

@@ -15,6 +15,7 @@ import { checkUpdate } from '@/core/version'
 import { bootLog } from '@/utils/bootLog'
 import { cheatTip } from '@/utils/tools'
 import { initKtvServerBridge } from '@/core/ktv'
+import { autoUpdateSourcesIfStale } from '@/core/ktv/sourceUpdater'
 
 let isFirstPush = true
 const handlePushedHomeScreen = async() => {
@@ -58,6 +59,7 @@ export default async() => {
   bootLog('Player inited.')
   initKtvServerBridge()
   bootLog('KTV Bridge inited.')
+  void autoUpdateSourcesIfStale()
   await dataInit(setting)
   bootLog('Data inited.')
   await initCommonState(setting)
