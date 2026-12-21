@@ -8,6 +8,7 @@ import Horizontal from './Horizontal'
 import { navigations } from '@/navigation'
 import settingState from '@/store/setting/state'
 import KtvModal from '@/components/KtvModal'
+import MvModal from '@/components/MvModal'
 
 
 interface Props {
@@ -35,6 +36,7 @@ export default ({ componentId }: Props) => {
           : <Vertical />
       }
       <KtvModal host="home" />
+      <MvModal host="home" />
     </PageContent>
   )
 }

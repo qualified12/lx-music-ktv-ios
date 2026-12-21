@@ -7,6 +7,7 @@
 #import <ReactNativeNavigation/ReactNativeNavigation.h>
 #import <Security/Security.h>
 #import <AVFoundation/AVFoundation.h>
+#import <AVKit/AVKit.h>
 #import <Accelerate/Accelerate.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <JavaScriptCore/JavaScriptCore.h>
@@ -5154,6 +5155,86 @@ RCT_REMAP_METHOD(isVocalRemovalEnabled,
                  isVocalRemovalEnabledWithResolver:(RCTPromiseResolveBlock)resolve
                  rejecter:(RCTPromiseRejectBlock)reject) {
   resolve(@(gKtvVocalRemovalEnabled.load(std::memory_order_acquire)));
+}
+
+RCT_REMAP_METHOD(openMvPlayer,
+                 openMvPlayerWithUrl:(NSString *)url
+                 title:(NSString *)title
+                 headers:(NSDictionary *)headers
+                 resolver:(RCTPromiseResolveBlock)resolve
+                 rejecter:(RCTPromiseRejectBlock)reject) {
+  NSString *trimmedUrl = [url isKindOfClass:[NSString class]] ? [url stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+  if (trimmedUrl.length == 0) {
+    reject(@"MV_INVALID_URL", @"MV 播放地址为空", nil);
+    return;
+  }
+  NSURL *videoUrl = [NSURL URLWithString:trimmedUrl];
+  if (videoUrl == nil) {
+    reject(@"MV_INVALID_URL", @"MV 播放地址格式无效", nil);
+    return;
+  }
+
+  NSMutableDictionary<NSString *, NSString *> *cleanHeaders = [NSMutableDictionary dictionary];
+  if ([headers isKindOfClass:[NSDictionary class]]) {
+    for (id key in headers) {
+      id val = headers[key];
+      if ([key isKindOfClass:[NSString class]] && [val isKindOfClass:[NSString class]]) {
+        cleanHeaders[(NSString *)key] = (NSString *)val;
+      }
+    }
+  }
+
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NSError *sessionErr = nil;
+    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&sessionErr];
+    [[AVAudioSession sharedInstance] setActive:YES error:&sessionErr];
+
+    NSDictionary *assetOptions = cleanHeaders.count > 0 ? @{ @"AVURLAssetHTTPHeaderFieldsKey": cleanHeaders } : nil;
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:videoUrl options:assetOptions];
+    AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
+    AVPlayer *player = [AVPlayer playerWithPlayerItem:item];
+
+    AVPlayerViewController *vc = [[AVPlayerViewController alloc] init];
+    vc.player = player;
+    vc.showsPlaybackControls = YES;
+    if (@available(iOS 9.0, *)) {
+      vc.allowsPictureInPicturePlayback = YES;
+    }
+    vc.entersFullScreenWhenPlaybackBegins = NO;
+    if ([title isKindOfClass:[NSString class]] && title.length > 0) {
+      vc.title = title;
+    }
+
+    UIViewController *rootVc = nil;
+    if (@available(iOS 13.0, *)) {
+      for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        if ([scene isKindOfClass:[UIWindowScene class]] && scene.activationState == UISceneActivationStateForegroundActive) {
+          for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if (window.isKeyWindow && window.rootViewController != nil) {
+              rootVc = window.rootViewController;
+              break;
+            }
+          }
+          if (rootVc != nil) break;
+        }
+      }
+    }
+    if (rootVc == nil) {
+      rootVc = [UIApplication sharedApplication].delegate.window.rootViewController;
+    }
+    while (rootVc.presentedViewController != nil && !rootVc.presentedViewController.isBeingDismissed) {
+      rootVc = rootVc.presentedViewController;
+    }
+    if (rootVc == nil) {
+      reject(@"MV_NO_VC", @"当前页面未就绪，请稍后再试", nil);
+      return;
+    }
+
+    [rootVc presentViewController:vc animated:YES completion:^{
+      [player play];
+      resolve(@(YES));
+    }];
+  });
 }
 
 - (void)invalidate {

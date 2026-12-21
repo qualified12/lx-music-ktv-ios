@@ -12,6 +12,8 @@ import {
   type KtvModalHost,
   type KtvUiState,
 } from '@/core/ktv'
+import { openMvModal } from '@/core/ktv/mvService'
+import playerState from '@/store/player/state'
 
 interface Props {
   host: KtvModalHost
@@ -38,8 +40,26 @@ export default memo(({ host, compact = false }: Props) => {
     openKtvModal(host)
   }
 
+  const onMvPress = () => {
+    const raw = playerState.playMusicInfo.musicInfo
+    const song = raw ? ('progress' in raw ? raw.metadata.musicInfo : raw) : null
+    openMvModal(host, song)
+  }
+
   return (
     <View style={compact ? styles.compactWrap : styles.wrap}>
+      <TouchableOpacity
+        activeOpacity={0.7}
+        onPress={onMvPress}
+        style={{
+          ...(compact ? styles.compactBtn : styles.btn),
+          backgroundColor: theme['c-button-background'],
+        }}
+      >
+        <Text size={compact ? 11 : 12} color={theme['c-button-font']}>
+          MV
+        </Text>
+      </TouchableOpacity>
       <TouchableOpacity
         activeOpacity={0.7}
         onPress={onVocalPress}

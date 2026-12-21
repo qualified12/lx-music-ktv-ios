@@ -47,6 +47,15 @@ export const isVocalRemovalEnabledNative = async(): Promise<boolean> => {
   return KtvModule.isVocalRemovalEnabled() as Promise<boolean>
 }
 
+export const openMvPlayerNative = async(
+  url: string,
+  title: string,
+  headers: Record<string, string> = {},
+): Promise<boolean> => {
+  if (!KtvModule?.openMvPlayer) throw new Error('原生 MV 播放器暂不可用')
+  return KtvModule.openMvPlayer(url, title, headers) as Promise<boolean>
+}
+
 export const onKtvApiRequest = (handler: (event: KtvApiRequestEvent) => void): () => void => {
   if (!KtvModule) return () => {}
   // eslint-disable-next-line @typescript-eslint/no-unsafe-argument

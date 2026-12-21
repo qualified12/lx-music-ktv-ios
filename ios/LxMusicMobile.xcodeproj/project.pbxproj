@@ -491,6 +491,8 @@
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"-framework",
+					AVKit,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = cn.toside.music.mobile;
 				PRODUCT_NAME = LxMusicMobile;
@@ -517,6 +519,8 @@
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"-framework",
+					AVKit,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = cn.toside.music.mobile;
 				PRODUCT_NAME = LxMusicMobile;

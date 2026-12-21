@@ -9,6 +9,7 @@ import StatusBar from '@/components/common/StatusBar'
 import { setComponentId } from '@/core/common'
 import { COMPONENT_IDS } from '@/config/constant'
 import KtvModal from '@/components/KtvModal'
+import MvModal from '@/components/MvModal'
 
 export default ({ componentId }: { componentId: string }) => {
   const isHorizontalMode = useHorizontalMode()
@@ -27,6 +28,7 @@ export default ({ componentId }: { componentId: string }) => {
           : <Vertical componentId={componentId} />
       }
       <KtvModal host="playDetail" />
+      <MvModal host="playDetail" />
     </PageContent>
   )
 }

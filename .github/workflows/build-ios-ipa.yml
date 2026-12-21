@@ -50,7 +50,7 @@ jobs:
         run: |
           npx tsc --noEmit > /tmp/tsc.log 2>&1 || true
           cat /tmp/tsc.log
-          if grep -E "src/(core/ktv|components/KtvModal|components/SourceSwitcherBtn|utils/nativeModules/ktv|screens/Home/(Vertical|Horizontal)/Header|screens/Home/Views/(Leaderboard|Search)/(MusicList|listAction))" /tmp/tsc.log; then
+          if grep -E "src/(core/ktv|components/KtvModal|components/SourceSwitcherBtn|components/MvModal|components/OnlineList|utils/nativeModules/ktv|screens/Home/index|screens/PlayDetail/index|screens/Home/(Vertical|Horizontal)/Header|screens/Home/Views/(Leaderboard|Search)/(MusicList|listAction)|screens/Home/Views/Mylist/MusicList)" /tmp/tsc.log; then
             echo "ERROR: TypeScript errors found in KTV custom modules!"
             exit 1
           fi
