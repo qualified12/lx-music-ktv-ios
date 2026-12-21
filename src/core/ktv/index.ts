@@ -3,6 +3,7 @@ import { playNext, togglePlay } from '@/core/player/player'
 import { addTempPlayList, removeTempPlayList } from '@/core/player/tempPlayList'
 import { setCurrentTime } from '@/plugins/player'
 import musicSdk from '@/utils/musicSdk'
+import { deduplicationList, toNewMusicInfo } from '@/utils'
 import {
   getKtvServerInfo,
   isVocalRemovalEnabledNative,
@@ -133,13 +134,13 @@ const cacheMusicItem = (item: LX.Music.MusicInfoOnline) => {
     const firstKey = searchCache.keys().next().value
     if (firstKey !== undefined) searchCache.delete(firstKey)
   }
-  searchCache.set(item.id, item)
+  searchCache.set(String(item.id), item)
 }
 
 const formatPublicSong = (m: LX.Music.MusicInfo | LX.Download.ListItem) => {
   const inner = 'progress' in m ? m.metadata.musicInfo : m
   return {
-    id: inner.id,
+    id: String(inner.id),
     name: inner.name,
     singer: inner.singer,
     source: inner.source,
@@ -152,11 +153,22 @@ const rawSearchBySource = async(keyword: string, source: LX.OnlineSource, limit 
   if (!sdk?.musicSearch?.search) return []
   try {
     const res = await sdk.musicSearch.search(keyword, 1, limit)
-    const list: LX.Music.MusicInfoOnline[] = Array.isArray(res?.list) ? res.list : []
-    for (const item of list) {
-      if (item && item.id) cacheMusicItem(item)
+    const rawList: any[] = Array.isArray(res?.list) ? res.list : []
+    const normalized: LX.Music.MusicInfoOnline[] = []
+    for (const raw of rawList) {
+      if (!raw) continue
+      try {
+        const item = (raw.meta && raw.id ? raw : toNewMusicInfo(raw)) as LX.Music.MusicInfoOnline
+        if (item && item.id) {
+          normalized.push(item)
+        }
+      } catch {}
     }
-    return list
+    const deduped = deduplicationList(normalized)
+    for (const item of deduped) {
+      cacheMusicItem(item)
+    }
+    return deduped
   } catch {
     return []
   }
@@ -176,7 +188,7 @@ const performKtvSearch = async(keyword: string, sourceId: string): Promise<LX.Mu
       if (i < list.length) merged.push(list[i])
     }
   }
-  return merged
+  return deduplicationList(merged)
 }
 
 export const searchAndPlayAccompaniment = async(): Promise<{ ok: boolean, name?: string, singer?: string, source?: string, error?: string }> => {
@@ -234,8 +246,9 @@ export const searchAndPlayAccompaniment = async(): Promise<{ ok: boolean, name?:
       } catch {}
     }
 
+    const wasIdle = !playerState.playMusicInfo.musicInfo
     addTempPlayList([{ listId: null, musicInfo: best, isTop: true }])
-    await playNext()
+    if (!wasIdle) await playNext()
     toast(`已切换伴奏：${best.name}`)
     return { ok: true, name: best.name, singer: best.singer, source: best.source }
   } catch (err: any) {
@@ -331,8 +344,9 @@ const handleApiRequest = async(event: KtvApiRequestEvent) => {
           reply(404, { ok: false, error: '歌曲缓存已失效，请重新搜索' })
           return
         }
+        const wasIdle = !playerState.playMusicInfo.musicInfo
         addTempPlayList([{ listId: null, musicInfo: song, isTop: true }])
-        await playNext()
+        if (!wasIdle) await playNext()
         reply(200, { ok: true, name: song.name })
         return
       }
